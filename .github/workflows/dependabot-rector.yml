@@ -1,0 +1,194 @@
+name: "Apply Rector updates"
+
+# Dependabot only bumps the version in tools/rector. New Rector rules can then make the Lint job's
+# dry run fail, so this workflow applies the fixers and commits the result to the Dependabot PR.
+
+on:
+  pull_request:
+    paths:
+      - "tools/rector/**"
+
+# A Dependabot rebase makes a running fix obsolete.
+concurrency:
+  group: "dependabot-rector-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # Runs the freshly updated third-party code, so it only gets a read-only token.
+  fix:
+    name: "Run fixers"
+
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: "ubuntu-latest"
+
+    # Same PHP version as the Lint job, which verifies the result.
+    strategy:
+      matrix:
+        php-version:
+          - "8.3"
+
+    permissions:
+      contents: read
+
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      deprecations: ${{ steps.rector.outputs.deprecations }}
+
+    steps:
+      - name: "Checkout"
+        uses: "actions/checkout@v4.1.1"
+        with:
+          ref: "${{ github.event.pull_request.head.sha }}"
+          persist-credentials: false
+
+      - name: "Install PHP"
+        uses: "shivammathur/setup-php@2.30.0"
+        with:
+          coverage: "none"
+          php-version: "${{ matrix.php-version }}"
+          ini-values: memory_limit=-1
+
+      - name: "Install dependencies"
+        uses: "ramsey/composer-install@3.0.0"
+        with:
+          dependency-versions: "locked"
+
+      - name: "Install Rector"
+        run: "composer install -d tools/rector --no-interaction --no-progress"
+
+      # Rector exits with 0 when rector.php uses deprecated settings, so collect those warnings for
+      # the PR comment, also when Rector fails. "shell: bash" turns on pipefail.
+      - name: "Apply Rector rules"
+        id: "rector"
+        shell: "bash"
+        run: |
+          status=0
+          tools/rector/vendor/bin/rector process --no-progress-bar 2>&1 | tee "$RUNNER_TEMP/rector.log" || status=$?
+          delimiter="$(openssl rand -hex 16)"
+          {
+            echo "deprecations<<$delimiter"
+            awk 'BEGIN { RS = ""; ORS = "\n\n" } /\[WARNING\]/ && /deprecated/' "$RUNNER_TEMP/rector.log"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: "Fix coding style"
+        run: "vendor/bin/php-cs-fixer fix"
+
+      - name: "Collect changes"
+        id: "diff"
+        run: |
+          git diff --binary > "$RUNNER_TEMP/fixes.patch"
+          if [ -s "$RUNNER_TEMP/fixes.patch" ]; then
+            git diff --stat
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Upload changes"
+        if: steps.diff.outputs.changed == 'true'
+        uses: "actions/upload-artifact@v4.4.3"
+        with:
+          name: "fixes"
+          path: "${{ runner.temp }}/fixes.patch"
+          retention-days: 1
+
+  comment:
+    name: "Report Rector deprecations"
+
+    needs: "fix"
+    # Also report when a fixer failed, but only a successful run proves that there are none left.
+    if: ${{ !cancelled() && (needs.fix.result == 'success' || needs.fix.outputs.deprecations != '') }}
+
+    runs-on: "ubuntu-latest"
+
+    permissions:
+      pull-requests: write
+
+    steps:
+      # Updates the existing comment on later runs, and deletes it once the deprecations are gone.
+      - name: "Comment on the PR"
+        env:
+          DEPRECATIONS: "${{ needs.fix.outputs.deprecations }}"
+          GH_REPO: "${{ github.repository }}"
+          GH_TOKEN: "${{ github.token }}"
+          PR_NUMBER: "${{ github.event.pull_request.number }}"
+        run: |
+          if [ -z "$DEPRECATIONS" ]; then
+            gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("Rector reported deprecations."))) | .id' \
+              > "$RUNNER_TEMP/comment-ids"
+            while read -r id; do
+              gh api --method DELETE "repos/$GH_REPO/issues/comments/$id"
+            done < "$RUNNER_TEMP/comment-ids"
+            exit 0
+          fi
+          {
+            echo "Rector reported deprecations. Some rules may no longer be applied until \`rector.php\` is updated:"
+            echo
+            echo '~~~text'
+            printf '%s\n' "$DEPRECATIONS"
+            echo '~~~'
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR_NUMBER" --edit-last --create-if-none --body-file "$RUNNER_TEMP/comment.md"
+
+  push:
+    name: "Push fixes"
+
+    needs: "fix"
+    if: needs.fix.outputs.changed == 'true'
+
+    runs-on: "ubuntu-latest"
+
+    permissions:
+      actions: read
+
+    steps:
+      # CI runs triggered by a GITHUB_TOKEN push wait for manual approval; an app's push starts them.
+      - name: "Create app token"
+        id: "app-token"
+        uses: "actions/create-github-app-token@v3.5.0"
+        with:
+          client-id: "${{ secrets.RECTOR_FIXER_CLIENT_ID }}"
+          private-key: "${{ secrets.RECTOR_FIXER_PRIVATE_KEY }}"
+          permission-contents: "write"
+
+      - name: "Checkout"
+        uses: "actions/checkout@v4.1.1"
+        with:
+          ref: "${{ github.event.pull_request.head.sha }}"
+          fetch-depth: 3
+          token: "${{ steps.app-token.outputs.token }}"
+
+      - name: "Download changes"
+        uses: "actions/download-artifact@v4.1.8"
+        with:
+          name: "fixes"
+          path: "${{ runner.temp }}"
+
+      # "[dependabot skip]" lets Dependabot keep rebasing the PR over this commit. Both the push and
+      # a rebase trigger this workflow again.
+      - name: "Commit and push"
+        env:
+          HEAD_REF: "${{ github.event.pull_request.head.ref }}"
+          HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+        run: |
+          message="Apply Rector and coding style fixes"
+          remote_sha="$(git ls-remote origin "refs/heads/$HEAD_REF" | cut -f1)"
+          if [ "$remote_sha" != "$HEAD_SHA" ]; then
+            echo "::notice::The PR has newer commits, which have their own run. Nothing to push."
+            exit 0
+          fi
+          if [ "$(git log -3 --format=%s | grep -cxF "$message")" -eq 3 ]; then
+            echo "::error::The fixers still change code after 3 fix commits. Stopping to avoid an endless loop."
+            exit 1
+          fi
+          git apply --index "$RUNNER_TEMP/fixes.patch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "$message" -m "[dependabot skip]"
+          git push origin "HEAD:refs/heads/$HEAD_REF"

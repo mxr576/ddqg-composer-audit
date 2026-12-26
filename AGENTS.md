@@ -46,7 +46,7 @@ When you add or change a check, edit the workflow and this section together. Whe
 
 `php-cs-fixer` rewrites `LICENSE.md` to the current year and adds the license header to PHP files. Keep those edits. CI runs it as `php-cs-fixer fix --dry-run --diff`. When it refuses to start because the local PHP is newer than it supports, rerun it with `PHP_CS_FIXER_IGNORE_ENV=1`.
 
-Rector runs from the repo root, with the root `vendor/` installed, and before `php-cs-fixer`, because its raw output is not cs-fixer-clean. CI runs `rector process --dry-run` and fails on any diff.
+Rector runs from the repo root, with the root `vendor/` installed, and before `php-cs-fixer`, because its raw output is not cs-fixer-clean. CI runs `rector process --dry-run` and fails on any diff. On Dependabot's Rector PRs, `.github/workflows/dependabot-rector.yml` commits the fixers' output. When you add a fixer to the Lint job, add it to that workflow's `fix` job too. Rector deprecations it comments on the PR need a manual `rector.php` change.
 
 When you add or change a test, follow `docs/agents/writing-tests.md`.
 
