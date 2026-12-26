@@ -17,14 +17,14 @@ require_once $_composer_autoload_path ?? __DIR__ . '/vendor/autoload.php';
 
 use Webmozart\Assert\Assert;
 
-$audit_output = $argv[1] ?? (stream_get_contents(STDIN) ?: null);
-if (null === $audit_output) {
-    throw new LogicException('Missing "composer audit" command output.');
+$audit_output = stream_get_contents(STDIN);
+if (false === $audit_output || '' === $audit_output) {
+    throw new LogicException('Missing "composer audit" command output on STDIN.');
 }
 
 fwrite(STDERR, $audit_output);
 
-$mode = $argv[2] ?? null;
+$mode = $argv[1] ?? null;
 if (null !== $mode && 'no-d10' !== $mode) {
     throw new LogicException(sprintf('Unknown mode "%s". The only supported mode is "no-d10".', $mode));
 }

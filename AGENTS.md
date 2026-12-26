@@ -55,10 +55,10 @@ The e2e test is the acceptance test for Composer integration. It runs `composer 
 ```shell
 composer install -d tests/fixtures/composer_home && composer install -d tests/fixtures/e2e
 composer reinstall -d tests/fixtures/composer_home mxr576/ddqg-composer-audit
-tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -v -d tests/fixtures/e2e audit --format=json 2>/tmp/audit-stderr.txt)"
+DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -v -d tests/fixtures/e2e audit --format=json 2>/tmp/audit-stderr.txt | tests/fixtures/e2e/test.php
 test "$(grep -c "DDQG Composer Audit plugin's ignore features are deprecated" /tmp/audit-stderr.txt)" -eq 2
-tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --locked --format=json)"
-tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_CHECK_D10_COMPATIBILITY=false DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --format=json)" no-d10
+DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --locked --format=json | tests/fixtures/e2e/test.php
+DDQG_COMPOSER_AUDIT_CHECK_D10_COMPATIBILITY=false DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --format=json | tests/fixtures/e2e/test.php no-d10
 ```
 
 `tests/fixtures/composer_home` holds a mirrored copy of this plugin that only installs and activates it; plugin classes load from `src/`. `composer install` leaves an existing copy as it is: run the `reinstall` line after changing this repo's `composer.json`.

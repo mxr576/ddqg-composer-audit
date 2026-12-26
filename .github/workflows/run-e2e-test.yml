@@ -59,12 +59,14 @@ jobs:
         # See https://github.com/symfony/symfony/issues/53460 why --no-ansi was added.
         # Composer shows every E_USER_DEPRECATED only at -v. The fixture sets both
         # ignore-unsupported-versions and ignore-deprecated-versions, so the notice fires twice.
+        # The JSON is piped because it exceeds the 128 KB Linux allows for one argument. The default
+        # shell has no pipefail, which matters: `composer audit` exits non-zero when it finds advisories.
         run: |
-          tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -v -d tests/fixtures/e2e audit --format=json 2>/tmp/audit-stderr.txt)"
+          DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -v -d tests/fixtures/e2e audit --format=json 2>/tmp/audit-stderr.txt | tests/fixtures/e2e/test.php
           test "$(grep -c "DDQG Composer Audit plugin's ignore features are deprecated" /tmp/audit-stderr.txt)" -eq 2
 
       - name: Test `composer audit --locked` output
-        run: tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --locked --format=json)"
+        run: DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --locked --format=json | tests/fixtures/e2e/test.php
 
       - name: Test `composer audit` output with the D10 check disabled
-        run: tests/fixtures/e2e/test.php "$(DDQG_COMPOSER_AUDIT_CHECK_D10_COMPATIBILITY=false DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --format=json)" no-d10
+        run: DDQG_COMPOSER_AUDIT_CHECK_D10_COMPATIBILITY=false DDQG_COMPOSER_AUDIT_TEST_ENV=1 COMPOSER_HOME=$PWD/tests/fixtures/composer_home ./vendor/bin/composer --no-ansi -d tests/fixtures/e2e audit --format=json | tests/fixtures/e2e/test.php no-d10
